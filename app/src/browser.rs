@@ -14,7 +14,7 @@
 //! there.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -85,7 +85,8 @@ pub use onboarding::{
 pub use page_events::on_runtime_event;
 pub(crate) use pages::send_downloads_to_page;
 pub use session::{
-    finish_session, init, launch_links_opened, note_came_back, restore_asleep, restored_place,
+    agent_place, finish_session, init, launch_links_opened, note_came_back, restore_asleep,
+    restored_place,
 };
 
 /// Every space's id and name, in sidebar order.
@@ -801,9 +802,9 @@ pub struct BrowserWindow {
     /// The tab being renamed, and its name so far.
     tab_edit: Option<(u64, LineEdit)>,
     tab_edit_focus: FocusHandle,
-    /// The page the Picture in Picture command was last used on, until it
-    /// says whether a video went up.
-    float_asked: Option<pip::FloatAsked>,
+    /// Tabs whose video Orbit floated when they were left, to put back when
+    /// they show again.
+    floated: HashSet<u64>,
     /// The tab waiting for its profile to load, to be shown once it has.
     waiting_for_profile: Option<u64>,
     /// A showing tab that lost its page to a change of profile, to load again.
@@ -901,7 +902,7 @@ impl BrowserWindow {
             folder_edit_focus: cx.focus_handle(),
             tab_edit: None,
             tab_edit_focus: cx.focus_handle(),
-            float_asked: None,
+            floated: HashSet::new(),
             waiting_for_profile: None,
             reload_in_profile: None,
             profile_extensions: HashMap::new(),
@@ -940,6 +941,9 @@ impl BrowserWindow {
             this.watch_session(window, cx);
             Self::watch_shared_spaces(window, cx);
             Self::attach_extensions(window, cx);
+        }
+        if this.is_agent() {
+            Self::watch_agent_place(window, cx);
         }
         Self::watch_idle_tabs(cx);
         Self::watch_downloads(window, cx);
@@ -1912,6 +1916,8 @@ impl BrowserWindow {
     /// Moves on from a tab that was just unloaded or removed.
     fn leave_tab(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.recent.retain(|recent| *recent != id);
+        // Its page, and any video floating from it, went with it.
+        self.floated.remove(&id);
         if self.active == Some(id) {
             self.active = None;
             self.close_find(window, cx);
